@@ -1,0 +1,55 @@
+name: Generate portfolio previews
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - index.html
+      - .github/workflows/portfolio-previews.yml
+permissions:
+  contents: write
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser
+        run: |
+          npm install --no-save playwright@1.55.0
+          npx playwright install --with-deps chromium
+      - name: Capture actual website
+        run: |
+          mkdir -p screenshots
+          node <<'JS'
+          const { chromium } = require('playwright');
+          const path = require('path');
+          (async () => {
+            const browser = await chromium.launch({headless:true});
+            for (const [name, width, height] of [['desktop',1366,768],['mobile',390,844]]) {
+              const page = await browser.newPage({viewport:{width,height}, deviceScaleFactor:1, reducedMotion:'reduce', isMobile:name==='mobile',hasTouch:name==='mobile'});
+              await page.route('https://cdn.jsdelivr.net/**',r=>r.abort());
+              await page.goto('file://' + path.resolve('index.html'));
+              await page.waitForSelector('.flavor-info');
+              await page.evaluate(()=>document.fonts.ready);
+              await page.screenshot({path:'screenshots/'+name+'-hero.png',animations:'disabled'});
+              await page.locator('#rasa').evaluate(e=>e.scrollIntoView({block:'start',behavior:'instant'}));
+              await page.waitForTimeout(300);
+              await page.screenshot({path:'screenshots/'+name+'-collection.png',animations:'disabled'});
+              await page.close();
+            }
+            await browser.close();
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+      - name: Commit screenshots
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add screenshots/
+          if ! git diff --cached --quiet; then
+            git commit -m "docs: capture ARUNA desktop and mobile previews"
+            git push
+          fi
